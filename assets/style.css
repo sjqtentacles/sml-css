@@ -1,0 +1,25 @@
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  color: rgb(34, 34, 34);
+}
+
+.card {
+  padding: 16.0px;
+  border-radius: 8.0px;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+.card h2 {
+  margin: 0 0 8.0px 0;
+  font-size: 20.0px;
+}
+
+.btn, .card button {
+  padding: 8.0px 12.0px;
+  color: #ffffff;
+  background: rgb(0, 119, 204);
+  border: none;
+  cursor: pointer;
+}
