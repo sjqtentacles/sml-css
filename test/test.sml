@@ -192,38 +192,40 @@ struct
 
       (* ---- escaped names ---- *)
       val () = section "escaped names"
-      val () = checkString "class with a colon" (".sm\\:flex", renderSelector (Class "sm:flex"))
-      val () = checkString "id with a leading digit" ("#\\31 a", renderSelector (Id "1a"))
-      val () = checkString "digit after a leading hyphen" (".-\\31 a", renderSelector (Class "-1a"))
-      val () = checkString "later digits kept" (".a1-2_", renderSelector (Class "a1-2_"))
-      val () = checkString "two leading hyphens kept" (".--1", renderSelector (Class "--1"))
-      val () = checkString "lone hyphen" (".\\-", renderSelector (Class "-"))
-      val () = checkString "control characters" (".a\\a \\7f b", renderSelector (Class "a\n\127b"))
-      val () = checkString "NUL" ("#\239\191\189", renderSelector (Id "\000"))
-      val () = checkString "UTF-8 kept" (".\195\169", renderSelector (Class "\195\169"))
-      val () = checkString "escapeIdent" ("w-1\\/2", escapeIdent "w-1/2")
+      val () = checkString "names are written as given" (".btn:hover", renderSelector (Class "btn:hover"))
+      val () = checkString "an escaped name is not escaped again"
+                 (".sm\\:flex", renderSelector (Class "sm\\:flex"))
+      val () = checkString "class with a colon"
+                 (".sm\\:flex", renderSelector (Class (escapeIdent "sm:flex")))
+      val () = checkString "id with a leading digit" ("#\\31 a", renderSelector (Id (escapeIdent "1a")))
+      val () = checkString "digit after a leading hyphen" ("-\\31 a", escapeIdent "-1a")
+      val () = checkString "later digits kept" ("a1-2_", escapeIdent "a1-2_")
+      val () = checkString "two leading hyphens kept" ("--1", escapeIdent "--1")
+      val () = checkString "lone hyphen" ("\\-", escapeIdent "-")
+      val () = checkString "control characters" ("a\\a \\7f b", escapeIdent "a\n\127b")
+      val () = checkString "NUL" ("\239\191\189", escapeIdent "\000")
+      val () = checkString "UTF-8 kept" ("\195\169", escapeIdent "\195\169")
+      val () = checkString "slash" ("w-1\\/2", escapeIdent "w-1/2")
+      val () = raisesCss "empty name stays empty" (fn () => renderSelector (Class (escapeIdent "")))
       val names = ["sm:flex", "1a", "1", "-1", "-", "--1", "a b", " ", "a ", "a,b", "a{b}", ";",
                    "/*x*/", "\"", "'", "(", "url(", "\\", "\\31 a", "a.b", "#", "9\n\t\r\f\v",
                    "\127", "\226\130\172", "@media"]
       val () = List.app
         (fn n =>
           let
-            val s = one (Group [Class n, Descendant (Id n, Tag "b"), Descendant (Tag "b", Id n)], [])
-                    @ one (Class n, [("top", "0")])
+            val e = escapeIdent n
+            val s = one (Group [Class e, Descendant (Id e, Tag "b"), Descendant (Tag "b", Id e)], [])
+                    @ one (Class e, [("top", "0")])
           in check ("round-trip of " ^ String.toString n) ((parse (render s) = s) handle _ => false) end)
         names
-      val () = parses "hex escapes: six digits, CR LF, tab"
-                 (one (Group [Class "ab", Class "1b", Class "1c"], []),
+      val () = parses "the whitespace that ends a hex escape: six digits, CR LF, tab"
+                 (one (Group [Class "\\000061b", Class "\\31\r\nb", Class "\\31\tc"], []),
                   ".\\000061b, .\\31\r\nb, .\\31\tc { }")
-      val () = parses "hex escapes to UTF-8"
-                 (one (Class "\195\169\226\130\172\240\159\152\128", []), ".\\e9\\20AC\\1f600 { }")
-      val () = parses "escapes that name no character"
-                 (one (Class "\239\191\189\239\191\189\239\191\189", []), ".\\0\\d800\\110000 { }")
-      val compound = ".btn:hover, .a.b, #x[y], .\\31 a:hover, .1a {\n}\n"
-      val () = parses "compounds are kept as text"
-                 (one (Group [Tag ".btn:hover", Tag ".a.b", Tag "#x[y]", Tag ".\\31 a:hover", Tag ".1a"], []),
-                  compound)
-      val () = checkString "compounds render unchanged" (compound, render (parse compound))
+      val () = parses "a hex escape has at most six digits"
+                 (one (Descendant (Class "\\0000611", Tag "b"), []), ".\\0000611 b { }")
+      val () = parses "compounds are a class or id"
+                 (one (Group [Class "btn:hover", Class "a.b", Id "x[y]"], []),
+                  ".btn:hover, .a.b, #x[y] { }")
     in
       ()
     end

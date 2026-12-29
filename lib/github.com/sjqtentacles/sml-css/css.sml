@@ -109,60 +109,13 @@ struct
       else j
     end
 
-  (* The UTF-8 bytes of a code point; U+FFFD for one that CSS does not allow. *)
-  fun utf8 cp =
-    let
-      fun chars bytes = String.implode (List.map Char.chr bytes)
-      fun low k = 128 + (cp div k) mod 64
-    in
-      if cp = 0 orelse cp > 0x10FFFF orelse (cp >= 0xD800 andalso cp <= 0xDFFF)
-      then "\239\191\189"
-      else if cp < 0x80 then chars [cp]
-      else if cp < 0x800 then chars [192 + cp div 64, low 1]
-      else if cp < 0x10000 then chars [224 + cp div 4096, low 64, low 1]
-      else chars [240 + cp div 262144, low 4096, low 64, low 1]
-    end
-
-  (* The name that s spells as exactly one CSS identifier, escapes undone. *)
-  fun unescapeIdent s =
-    let
-      val n = String.size s
-      fun hexValue j =
-        let val c = Char.toLower (String.sub (s, j))
-        in if Char.isDigit c then Char.ord c - 48 else Char.ord c - 87 end
-      fun starts i =
-        i < n andalso
-        (String.sub (s, i) = #"\\"
-         orelse (isIdentChar (String.sub (s, i))
-                 andalso not (Char.isDigit (String.sub (s, i)))))
-      fun value (j, stop, acc) =
-        if j < stop andalso Char.isHexDigit (String.sub (s, j))
-        then value (j + 1, stop, acc * 16 + hexValue j) else acc
-      fun go (i, acc) =
-        if i >= n then SOME (String.concat (List.rev acc))
-        else if isIdentChar (String.sub (s, i))
-        then go (i + 1, String.str (String.sub (s, i)) :: acc)
-        else if String.sub (s, i) <> #"\\" orelse i + 1 >= n
-                orelse Char.contains "\n\r\f" (String.sub (s, i + 1)) then NONE
-        else
-          let val stop = skipEscape (s, i)
-          in go (stop,
-                 (if Char.isHexDigit (String.sub (s, i + 1))
-                  then utf8 (value (i + 1, stop, 0))
-                  else String.str (String.sub (s, i + 1))) :: acc)
-          end
-    in
-      if starts 0 andalso (String.sub (s, 0) <> #"-" orelse starts 1)
-      then go (0, []) else NONE
-    end
-
   (* ---- rendering ---- *)
   (* The comma-separated alternatives of a selector, each a chain of atoms. CSS
      has no grouping inside a chain, so a Group under a Descendant is
      distributed: (a, b) c is "a c, b c". *)
   fun chains (Tag t) = [[named ("", t)]]
-    | chains (Class c) = [[named (".", escapeIdent c)]]
-    | chains (Id i) = [[named ("#", escapeIdent i)]]
+    | chains (Class c) = [[named (".", c)]]
+    | chains (Id i) = [[named ("#", i)]]
     | chains (Descendant (a, b)) =
         let val bs = chains b
         in List.concat (List.map (fn x => List.map (fn y => x @ y) bs) (chains a)) end
@@ -275,21 +228,18 @@ struct
 
   val unsupported = "at-rules and nested blocks are not supported"
 
-  (* An atom is a single class or id, or else a Tag holding the text as it
-     stands: a tag name, or a compound such as `.btn:hover`. *)
+  (* An atom is a tag/class/id token; its text is kept as it stands. *)
   fun parseAtom a =
     let
-      fun named make =
-        if String.size a = 1 then raise Css "empty name in selector"
-        else case unescapeIdent (String.extract (a, 1, NONE)) of
-                 SOME name => make name
-               | NONE => Tag a
+      fun name () =
+        if String.size a > 1 then String.extract (a, 1, NONE)
+        else raise Css "empty name in selector"
     in
       if a = "" then raise Css "empty selector atom"
       else
         case String.sub (a, 0) of
-            #"." => named Class
-          | #"#" => named Id
+            #"." => Class (name ())
+          | #"#" => Id (name ())
           | _    => Tag a
     end
 
