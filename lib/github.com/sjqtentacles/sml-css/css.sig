@@ -15,7 +15,8 @@
    `property: value` declarations). Selectors come back in canonical form:
    descendant chains nested to the right, and at most one `Group`, outermost,
    with two or more members. A `Group` under a `Descendant` is rendered
-   distributed, so `(a, b) c` becomes `a c, b c`. *)
+   distributed, so `(a, b) c` becomes `a c, b c`. A NUL in a class or id name
+   comes back as U+FFFD, since CSS text cannot hold one. *)
 
 signature CSS =
 sig
@@ -23,7 +24,7 @@ sig
   type decl = string * string
 
   datatype selector =
-      Tag of string                              (* e.g.  div        *)
+      Tag of string                              (* e.g.  div, a:hover, .btn:hover *)
     | Class of string                            (* e.g.  .button    *)
     | Id of string                               (* e.g.  #main      *)
     | Descendant of selector * selector          (* e.g.  nav  a     *)
@@ -37,10 +38,16 @@ sig
      on NaN and infinities. *)
   exception Css of string
 
-  (* Render a selector to its CSS text (no surrounding braces). Names are
-     written verbatim, so `Tag "a:hover"` works as expected and a name holding
-     CSS punctuation has to be escaped by the caller. *)
+  (* Render a selector to its CSS text (no surrounding braces). `Class` and
+     `Id` hold a plain name, which is escaped: `Class "sm:flex"` is `.sm\:flex`.
+     `Tag` holds selector text, which is written verbatim, so `Tag "a:hover"`
+     and `Tag ".btn:hover"` work as expected. *)
   val renderSelector : selector -> string
+
+  (* A name escaped as a CSS identifier (CSSOM "serialize an identifier"), for
+     use in the text of a `Tag`: `Tag ("." ^ escapeIdent "sm:flex" ^ ":hover")`.
+     Bytes from 128 up are taken as UTF-8 and kept. *)
+  val escapeIdent : string -> string
 
   (* Render a whole stylesheet to a deterministic, human-readable CSS string.
      Rule and declaration order is preserved; reals go through `fmtReal`. *)
@@ -52,8 +59,10 @@ sig
 
   (* Parse CSS text back into a stylesheet. Inverse of `render` on the covered
      subset. Strings, parentheses and comments are respected; comments are
-     dropped. Raises `Css` on malformed input, and on nested blocks and
-     at-rule statements, which the model cannot represent. *)
+     dropped. A lone class or id is a `Class` or `Id` with its escapes undone;
+     any other atom, such as `a:hover` or `.a.b`, is a `Tag` with its text.
+     Raises `Css` on malformed input, and on nested blocks and at-rule
+     statements, which the model cannot represent. *)
   val parse : string -> stylesheet
 
   (* Typed value helpers (a small, greppable subset). *)

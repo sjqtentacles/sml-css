@@ -29,7 +29,7 @@ structure Css : sig
   type decl = string * string                    (* (property, value) *)
 
   datatype selector =
-      Tag of string                              (* div        *)
+      Tag of string                              (* div, a:hover, .btn:hover *)
     | Class of string                            (* .button    *)
     | Id of string                               (* #main      *)
     | Descendant of selector * selector          (* nav a      *)
@@ -41,6 +41,7 @@ structure Css : sig
   exception Css of string
 
   val renderSelector : selector -> string
+  val escapeIdent    : string -> string          (* a name as a CSS identifier *)
   val render         : stylesheet -> string      (* deterministic, order-preserving *)
   val inline         : decl list -> string       (* for a style="" attribute *)
   val parse          : string -> stylesheet      (* inverse of render *)
@@ -64,6 +65,10 @@ end
   selectors in canonical form: descendant chains nested to the right, and at most
   one `Group`, outermost, with two or more members. A `Group` under a
   `Descendant` is rendered distributed (`(a, b) c` becomes `a c, b c`).
+- **Names.** `Class` and `Id` hold a plain name, which is escaped as CSSOM
+  says: `Class "sm:flex"` renders as `.sm\:flex`, `Id "1a"` as `#\31 a`, and
+  `parse` undoes it. `Tag` holds selector text and is written verbatim, so a
+  pseudo-class or compound goes there: `Tag "a:hover"`, `Tag ".btn:hover"`.
 - **Errors.** `Css` is raised by `parse` on malformed input, nested blocks and
   at-rule statements; by `render` on an empty `Group` or an empty name; and by
   the real formatters on NaN and infinities. Comments are dropped by `parse`.
@@ -157,15 +162,15 @@ examples/
   demo.sml       component stylesheet -> assets/style.css
 test/
   harness.sml    shared assertion harness
-  test.sml       golden render, round-trip, selector, helper vectors (64 checks)
+  test.sml       golden render, round-trip, selector, helper vectors (104 checks)
   entry.sml / main.sml
 tools/polybuild  Poly/ML build wrapper
 ```
 
 ## Tests
 
-64 deterministic checks: `px`/`pct`/`rgb`/`fmtReal` formatting; selector
-rendering (tag/class/id, descendant chains, groups); `inline`; the golden
+104 deterministic checks: `px`/`pct`/`rgb`/`fmtReal` formatting; selector
+rendering (tag/class/id, descendant chains, groups, escaped names); `inline`; the golden
 stylesheet render; the round-trip law `parse (render s) = s`; parser tolerance of
 irregular whitespace and trailing semicolons; strings, parentheses and comments
 in the parser; and the `Css` exception on malformed input. Run `make all-tests` to verify identical output under both
