@@ -4,7 +4,7 @@
    parser, designed to pair with `sml-html` (the `style=""` attribute and
    `<style>` blocks) and to round-trip its own output.
 
-   Everything is pure and DETERMINISTIC: `render` is a total function of its
+   Everything is pure and DETERMINISTIC: `render` is a pure function of its
    input (declaration and rule order are preserved exactly, never reordered by
    a hash), and reals are emitted through `fmtReal` (always a decimal point, a
    leading "-" never SML's "~"), so the same stylesheet produces byte-identical
@@ -12,8 +12,10 @@
 
    The central law is `parse (render s) = s` for every stylesheet `s` in the
    covered subset (tag/class/id atoms, descendant chains, selector groups, and
-   `property: value` declarations). Descendant chains round-trip in their
-   right-nested canonical form. *)
+   `property: value` declarations). Selectors come back in canonical form:
+   descendant chains nested to the right, and at most one `Group`, outermost,
+   with two or more members. A `Group` under a `Descendant` is rendered
+   distributed, so `(a, b) c` becomes `a c, b c`. *)
 
 signature CSS =
 sig
@@ -30,10 +32,14 @@ sig
   type rule = { selector : selector, decls : decl list }
   type stylesheet = rule list
 
-  (* Raised by `parse` on malformed input. *)
+  (* Raised by `parse` on malformed or unsupported input, by the renderers on a
+     selector with an empty name or an empty `Group`, and by the real formatters
+     on NaN and infinities. *)
   exception Css of string
 
-  (* Render a selector to its CSS text (no surrounding braces). *)
+  (* Render a selector to its CSS text (no surrounding braces). Names are
+     written verbatim, so `Tag "a:hover"` works as expected and a name holding
+     CSS punctuation has to be escaped by the caller. *)
   val renderSelector : selector -> string
 
   (* Render a whole stylesheet to a deterministic, human-readable CSS string.
@@ -45,15 +51,17 @@ sig
   val inline : decl list -> string
 
   (* Parse CSS text back into a stylesheet. Inverse of `render` on the covered
-     subset. Raises `Css` on malformed input. *)
+     subset. Strings, parentheses and comments are respected; comments are
+     dropped. Raises `Css` on malformed input, and on nested blocks and
+     at-rule statements, which the model cannot represent. *)
   val parse : string -> stylesheet
 
   (* Typed value helpers (a small, greppable subset). *)
   val px  : real -> string                       (* fmtReal + "px"  *)
   val pct : real -> string                       (* fmtReal + "%"   *)
-  val rgb : int * int * int -> string            (* "rgb(r, g, b)"  *)
+  val rgb : int * int * int -> string            (* "rgb(r, g, b)", clamped to 0..255 *)
 
   (* The canonical forced-decimal real formatter (decimal point always present,
-     leading "-" never "~"). Shared determinism convention with sml-svg. *)
+     leading "-" never "~"). Raises `Css` on NaN and infinities. Shared determinism convention with sml-svg. *)
   val fmtReal : real -> string
 end

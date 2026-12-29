@@ -23,6 +23,7 @@ struct
 
   (* ---- forced-decimal real formatting (sml-svg convention) ---- *)
   fun fmtReal r =
+    if not (Real.isFinite r) then raise Css "non-finite real" else
     let
       val s = Real.fmt (StringCvt.FIX (SOME 6)) (Real.abs r)
       val (intPart, fracPart) =
@@ -47,8 +48,10 @@ struct
 
   fun px r = fmtReal r ^ "px"
   fun pct r = fmtReal r ^ "%"
+  (* Components are clamped to 0..255, as CSS does with out-of-range ones. *)
   fun rgb (r, g, b) =
-    "rgb(" ^ Int.toString r ^ ", " ^ Int.toString g ^ ", " ^ Int.toString b ^ ")"
+    let fun comp c = Int.toString (Int.max (0, Int.min (255, c)))
+    in "rgb(" ^ comp r ^ ", " ^ comp g ^ ", " ^ comp b ^ ")" end
 
   (* ---- string helpers ---- *)
   fun trim s =
@@ -68,13 +71,22 @@ struct
     in go 0 end
 
   (* ---- rendering ---- *)
-  fun renderSelector (Tag t) = t
-    | renderSelector (Class c) = "." ^ c
-    | renderSelector (Id i) = "#" ^ i
-    | renderSelector (Descendant (a, b)) =
-        renderSelector a ^ " " ^ renderSelector b
-    | renderSelector (Group sels) =
-        String.concatWith ", " (List.map renderSelector sels)
+  (* The comma-separated alternatives of a selector, each a chain of atoms. CSS
+     has no grouping inside a chain, so a Group under a Descendant is
+     distributed: (a, b) c is "a c, b c". *)
+  fun chains (Tag t) = [[named ("", t)]]
+    | chains (Class c) = [[named (".", c)]]
+    | chains (Id i) = [[named ("#", i)]]
+    | chains (Descendant (a, b)) =
+        let val bs = chains b
+        in List.concat (List.map (fn x => List.map (fn y => x @ y) bs) (chains a)) end
+    | chains (Group []) = raise Css "empty selector group"
+    | chains (Group sels) = List.concat (List.map chains sels)
+  and named (_, "") = raise Css "empty name in selector"
+    | named (prefix, name) = prefix ^ name
+
+  fun renderSelector sel =
+    String.concatWith ", " (List.map (String.concatWith " ") (chains sel))
 
   fun renderDecl (prop, value) = "  " ^ prop ^ ": " ^ value ^ ";\n"
 
@@ -89,24 +101,114 @@ struct
   fun inline (decls : decl list) =
     String.concatWith "; " (List.map (fn (p, v) => p ^ ": " ^ v) decls)
 
+  (* ---- scanning ---- *)
+
+  (* True if the '(' at index i opens an unquoted url(...), whose contents are
+     raw text: quotes, comments and nested '(' mean nothing there. *)
+  fun opensRawUrl (s, i) =
+    let
+      val n = String.size s
+      fun isIdent c = Char.isAlphaNum c orelse c = #"-" orelse c = #"_"
+      fun firstArg j =
+        if j < n andalso Char.isSpace (String.sub (s, j)) then firstArg (j + 1) else j
+      val j = firstArg (i + 1)
+    in
+      i >= 3 andalso String.map Char.toLower (String.substring (s, i - 3, 3)) = "url"
+      andalso (i = 3 orelse not (isIdent (String.sub (s, i - 4))))
+      andalso not (j < n andalso Char.contains "\"'" (String.sub (s, j)))
+    end
+
+  (* The index after the item starting at i, where a quoted string, an escaped
+     character and a parenthesised group each count as one item. *)
+  fun skipItem (s, i) =
+    let
+      val n = String.size s
+      (* past a backslash and what it escapes; CR LF is one newline *)
+      fun afterEscape j =
+        if j + 2 < n andalso String.sub (s, j + 1) = #"\r"
+           andalso String.sub (s, j + 2) = #"\n" then j + 3
+        else j + 2
+      fun string (q, j) =
+        if j >= n orelse String.sub (s, j) = #"\n" then raise Css "unterminated string"
+        else if String.sub (s, j) = q then j + 1
+        else if String.sub (s, j) = #"\\" then string (q, afterEscape j)
+        else string (q, j + 1)
+      fun group (raw, j) =
+        if j >= n then raise Css "expected ')'"
+        else if String.sub (s, j) = #")" then j + 1
+        else if raw andalso String.sub (s, j) <> #"\\" then group (raw, j + 1)
+        else group (raw, skipItem (s, j))
+    in
+      case String.sub (s, i) of
+          #"\\" => Int.min (n, i + 2)
+        | #"(" => group (opensRawUrl (s, i), i + 1)
+        | c => if c = #"\"" orelse c = #"'" then string (c, i + 1) else i + 1
+    end
+
+  (* The first index from i on, outside strings and parentheses, whose
+     character satisfies p; the size of s if there is none. *)
+  fun findTop p (s, i) =
+    if i >= String.size s then String.size s
+    else if p (String.sub (s, i)) then i
+    else findTop p (s, skipItem (s, i))
+
+  (* String.fields, but splitting only outside strings and parentheses. *)
+  fun splitTop p s =
+    let
+      val n = String.size s
+      fun go (i, acc) =
+        let
+          val j = findTop p (s, i)
+          val acc = String.substring (s, i, j - i) :: acc
+        in if j >= n then List.rev acc else go (j + 1, acc) end
+    in go (0, []) end
+
+  (* Replace each comment by a space (it separates tokens). An unterminated one
+     runs to the end of the input. *)
+  fun stripComments s =
+    let
+      val n = String.size s
+      fun at (i, c) = i < n andalso String.sub (s, i) = c
+      fun afterComment i =
+        if i >= n then n
+        else if at (i, #"*") andalso at (i + 1, #"/") then i + 2
+        else afterComment (i + 1)
+      fun go (i, acc) =
+        if i >= n then String.concat (List.rev acc)
+        else if at (i, #"/") andalso at (i + 1, #"*")
+        then go (afterComment (i + 2), " " :: acc)
+        else
+          let
+            (* step into ordinary parentheses, which may hold comments *)
+            val j = if at (i, #"(") andalso not (opensRawUrl (s, i)) then i + 1
+                    else skipItem (s, i)
+          in go (j, String.substring (s, i, j - i) :: acc) end
+    in go (0, []) end
+
   (* ---- parsing ---- *)
+
+  val unsupported = "at-rules and nested blocks are not supported"
 
   (* An atom is a tag/class/id token. *)
   fun parseAtom raw =
-    let val a = trim raw
+    let
+      val a = trim raw
+      fun name () =
+        if String.size a > 1 then String.extract (a, 1, NONE)
+        else raise Css "empty name in selector"
     in
       if a = "" then raise Css "empty selector atom"
       else
         case String.sub (a, 0) of
-            #"." => Class (String.extract (a, 1, NONE))
-          | #"#" => Id (String.extract (a, 1, NONE))
+            #"." => Class (name ())
+          | #"#" => Id (name ())
           | _    => Tag a
     end
 
   (* A chain of atoms separated by whitespace becomes a right-nested
      `Descendant` (the canonical form `render` emits). *)
   fun parseChain raw =
-    case List.filter (fn s => s <> "") (String.tokens Char.isSpace raw) of
+    case List.filter (fn s => s <> "") (splitTop Char.isSpace raw) of
         [] => raise Css "empty selector"
       | [single] => parseAtom single
       | atoms =>
@@ -117,14 +219,14 @@ struct
           in fold atoms end
 
   fun parseSelectorText raw =
-    case List.map trim (String.fields (fn c => c = #",") raw) of
+    case List.map trim (splitTop (fn c => c = #",") raw) of
         [] => raise Css "empty selector"
       | [single] => parseChain single
       | parts => Group (List.map parseChain parts)
 
   fun parseDecls block =
     let
-      val parts = String.fields (fn c => c = #";") block
+      val parts = splitTop (fn c => c = #";") block
       fun one piece =
         let val p = trim piece
         in
@@ -138,31 +240,36 @@ struct
         end
     in List.mapPartial one parts end
 
-  fun parse input =
+  fun parse text =
     let
+      val input = stripComments text
       val n = String.size input
       fun skipWs i =
         if i < n andalso Char.isSpace (String.sub (input, i)) then skipWs (i + 1)
         else i
-      fun readUntil (c, i) =
-        let
-          fun go j =
-            if j >= n then raise Css ("expected '" ^ String.str c ^ "'")
-            else if String.sub (input, j) = c then j
-            else go (j + 1)
-          val j = go i
-        in (String.substring (input, i, j - i), j + 1) end
+      fun missing c = raise Css ("expected '" ^ String.str c ^ "'")
+      fun slice (i, j) = String.substring (input, i, j - i)
       fun loop (i, acc) =
         let val i = skipWs i
         in
           if i >= n then List.rev acc
           else
             let
-              val (selText, i1) = readUntil (#"{", i)
-              val (declText, i2) = readUntil (#"}", i1)
-              val rule = { selector = parseSelectorText selText
-                         , decls = parseDecls declText }
-            in loop (i2, rule :: acc) end
+              val open_ = findTop (fn c => Char.contains "{};" c) (input, i)
+              val () =
+                if open_ >= n then missing #"{"
+                else case String.sub (input, open_) of
+                         #"{" => ()
+                       | #";" => raise Css unsupported
+                       | _ => missing #"{"
+              val close = findTop (fn c => Char.contains "{}" c) (input, open_ + 1)
+              val () =
+                if close >= n then missing #"}"
+                else if String.sub (input, close) = #"{" then raise Css unsupported
+                else ()
+              val rule = { selector = parseSelectorText (slice (i, open_))
+                         , decls = parseDecls (slice (open_ + 1, close)) }
+            in loop (close + 1, rule :: acc) end
         end
     in loop (0, []) end
 end

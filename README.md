@@ -48,7 +48,7 @@ structure Css : sig
   (* typed value helpers *)
   val px  : real -> string                       (* fmtReal + "px" *)
   val pct : real -> string                       (* fmtReal + "%"  *)
-  val rgb : int * int * int -> string            (* "rgb(r, g, b)" *)
+  val rgb : int * int * int -> string            (* "rgb(r, g, b)", clamped to 0..255 *)
   val fmtReal : real -> string
 end
 ```
@@ -60,8 +60,13 @@ end
   function of input.
 - **Forced-decimal reals.** `px`/`pct` format through `fmtReal` (always a
   decimal point, leading `-` not `~`): `px 4.0 = "4.0px"`, `px ~1.5 = "-1.5px"`.
-- **Round-trip law.** `parse (render s) = s` on the covered subset; descendant
-  chains round-trip in their right-nested canonical form.
+- **Round-trip law.** `parse (render s) = s` on the covered subset, with
+  selectors in canonical form: descendant chains nested to the right, and at most
+  one `Group`, outermost, with two or more members. A `Group` under a
+  `Descendant` is rendered distributed (`(a, b) c` becomes `a c, b c`).
+- **Errors.** `Css` is raised by `parse` on malformed input, nested blocks and
+  at-rule statements; by `render` on an empty `Group` or an empty name; and by
+  the real formatters on NaN and infinities. Comments are dropped by `parse`.
 
 ### Example
 
@@ -152,18 +157,18 @@ examples/
   demo.sml       component stylesheet -> assets/style.css
 test/
   harness.sml    shared assertion harness
-  test.sml       golden render, round-trip, selector, helper vectors (23 checks)
+  test.sml       golden render, round-trip, selector, helper vectors (64 checks)
   entry.sml / main.sml
 tools/polybuild  Poly/ML build wrapper
 ```
 
 ## Tests
 
-23 deterministic checks: `px`/`pct`/`rgb`/`fmtReal` formatting; selector
+64 deterministic checks: `px`/`pct`/`rgb`/`fmtReal` formatting; selector
 rendering (tag/class/id, descendant chains, groups); `inline`; the golden
 stylesheet render; the round-trip law `parse (render s) = s`; parser tolerance of
-irregular whitespace and trailing semicolons; and the `Css` exception on
-malformed input. Run `make all-tests` to verify identical output under both
+irregular whitespace and trailing semicolons; strings, parentheses and comments
+in the parser; and the `Css` exception on malformed input. Run `make all-tests` to verify identical output under both
 compilers.
 
 ## License

@@ -100,6 +100,95 @@ struct
       (* malformed: declaration without a colon *)
       val () = checkRaises "parse raises on missing colon"
                  (fn () => parse "div { color red; }")
+
+      (* Report an unexpected exception as a failed check, not an aborted run. *)
+      fun raisesCss name f =
+        check name ((ignore (f ()); false) handle Css _ => true | _ => false)
+      fun parses name (expected : Css.stylesheet, text) =
+        check name ((parse text = expected) handle _ => false)
+      fun one (s, ds) = [{ selector = s, decls = ds }]
+
+      (* ---- out-of-range numbers ---- *)
+      val () = section "out-of-range numbers"
+      val () = checkString "rgb clamps" ("rgb(0, 0, 255)", rgb (~1, 0, 300))
+      val () = checkString "rgb bounds kept" ("rgb(0, 255, 254)", rgb (0, 255, 254))
+      val inf = Real.posInf
+      val () = raisesCss "px NaN" (fn () => px (inf - inf))
+      val () = raisesCss "pct +inf" (fn () => pct inf)
+      val () = raisesCss "fmtReal -inf" (fn () => fmtReal (~ inf))
+
+      (* ---- strings and parentheses ---- *)
+      val () = section "strings and parentheses"
+      val () = parses "brace in a string"
+                 (one (Tag "a", [("content", "\"}\"")]), "a { content: \"}\"; }")
+      val () = parses "semicolon in single quotes"
+                 (one (Tag "a", [("content", "';{'"), ("top", "0")]),
+                  "a { content: ';{'; top: 0; }")
+      val () = parses "escaped quote in a string"
+                 (one (Tag "a", [("content", "\"\\\"}\"")]), "a { content: \"\\\"}\"; }")
+      val () = parses "line continuation, LF"
+                 (one (Tag "a", [("content", "\"x\\\ny\"")]), "a { content: \"x\\\ny\"; }")
+      val () = parses "line continuation, CR LF"
+                 (one (Tag "a", [("content", "\"x\\\r\ny\"")]),
+                  "a { content: \"x\\\r\ny\"; }")
+      val () = raisesCss "CR LF without a backslash"
+                 (fn () => parse "a { content: \"x\r\ny\"; }")
+      val () = parses "data url"
+                 (one (Tag "a", [("background", "url(data:image/png;base64,AAAA)")]),
+                  "a { background: url(data:image/png;base64,AAAA); }")
+      val () = parses "nested parentheses"
+                 (one (Tag "a", [("x", "f(g(;);)"), ("y", "1")]), "a { x: f(g(;);); y: 1 }")
+      val () = parses "comma inside a selector's parentheses"
+                 (one (Group [Tag "a:not(.b, .c)", Tag "d"], []), "a:not(.b, .c), d { }")
+      val quoted = one (Tag "a", [("content", "\"} ; /* x */ {\"")])
+      val () = check "round-trip of a quoted value"
+                 ((parse (render quoted) = quoted) handle _ => false)
+      val () = raisesCss "unterminated string" (fn () => parse "a { x: 'b; }\nc { y: 'd'; }")
+      val () = raisesCss "unterminated parenthesis" (fn () => parse "a { x: (b; }")
+
+      (* ---- nested blocks and at-rules ---- *)
+      val () = section "nested blocks and at-rules"
+      val () = raisesCss "media block"
+                 (fn () => parse "@media print { a { color: red; } } b { top: 0; }")
+      val () = raisesCss "nested rule" (fn () => parse "a { b: c; d { e: f; } }")
+      val () = raisesCss "at-rule statement" (fn () => parse "@import \"x\"; a { top: 0; }")
+      val () = raisesCss "stray close brace" (fn () => parse "} b { top: 0; }")
+      val () = raisesCss "missing close brace" (fn () => parse "a { top: 0;")
+
+      (* ---- comments ---- *)
+      val () = section "comments"
+      val () = parses "before a rule" (one (Tag "a", [("color", "red")]), "/* x */ a { color: red; }")
+      val () = parses "in a block"
+                 (one (Tag "a", [("color", "red")]), "a { color: red; /* was: blue; } */ }")
+      val () = parses "separates tokens"
+                 (one (Tag "a", [("margin", "1px 2px")]), "a { margin: 1px/**/2px; }")
+      val () = parses "quote inside a comment" (one (Tag "a", []), "/* it's */ a { }")
+      val () = parses "inside parentheses"
+                 (one (Tag "a", [("x", "f(1, 2)")]), "a { x: f(1,/*)*/2); }")
+      val () = parses "not in a string"
+                 (one (Tag "a", [("x", "'/* y */'")]), "a { x: '/* y */'; }")
+      val () = parses "not in an unquoted url"
+                 (one (Tag "a", [("x", "url(//h/*.png)")]), "a { x: url(//h/*.png); }")
+      val () = parses "unterminated comment runs to the end"
+                 (one (Tag "a", []), "a { } /* b { }")
+
+      (* ---- selectors that parse could not invert ---- *)
+      val () = section "canonical selectors"
+      val () = raisesCss "empty group" (fn () => render (one (Group [], [])))
+      val () = raisesCss "group with an empty group" (fn () => renderSelector (Group [Tag "a", Group []]))
+      val () = raisesCss "empty tag" (fn () => renderSelector (Tag ""))
+      val () = raisesCss "empty class" (fn () => renderSelector (Class ""))
+      val () = raisesCss "empty id" (fn () => renderSelector (Descendant (Tag "a", Id "")))
+      val () = raisesCss "parse empty class" (fn () => parse ". { }")
+      val () = checkString "group before a descendant"
+                 ("a c, b c", renderSelector (Descendant (Group [Tag "a", Tag "b"], Tag "c")))
+      val () = checkString "group after a descendant"
+                 ("a b, a c", renderSelector (Descendant (Tag "a", Group [Tag "b", Tag "c"])))
+      val () = checkString "nested groups flatten"
+                 ("a, b, c", renderSelector (Group [Tag "a", Group [Tag "b", Tag "c"]]))
+      val () = checkString "left-nested chain"
+                 ("a b c", renderSelector (Descendant (Descendant (Tag "a", Tag "b"), Tag "c")))
+      val () = checkString "names stay verbatim" ("a:hover", renderSelector (Tag "a:hover"))
     in
       ()
     end
