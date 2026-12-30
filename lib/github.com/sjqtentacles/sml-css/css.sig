@@ -38,9 +38,16 @@ sig
   exception Css of string
 
   (* Render a selector to its CSS text (no surrounding braces). Names are
-     written verbatim, so `Tag "a:hover"` works as expected and a name holding
-     CSS punctuation has to be escaped by the caller. *)
+     written verbatim, so `Tag "a:hover"` and `Class "btn:hover"` work as
+     expected, and a name holding CSS punctuation or starting with a digit has
+     to be escaped by the caller: `Class (escapeIdent "sm:flex")`. *)
   val renderSelector : selector -> string
+
+  (* A plain name escaped as a CSS identifier (CSSOM "serialize an
+     identifier"): `escapeIdent "sm:flex"` is `sm\:flex` and `escapeIdent "1a"`
+     is `\31 a`. Bytes from 128 up are taken as UTF-8 and kept; a NUL becomes
+     U+FFFD. *)
+  val escapeIdent : string -> string
 
   (* Render a whole stylesheet to a deterministic, human-readable CSS string.
      Rule and declaration order is preserved; reals go through `fmtReal`. *)
@@ -52,8 +59,9 @@ sig
 
   (* Parse CSS text back into a stylesheet. Inverse of `render` on the covered
      subset. Strings, parentheses and comments are respected; comments are
-     dropped. Raises `Css` on malformed input, and on nested blocks and
-     at-rule statements, which the model cannot represent. *)
+     dropped. Names keep their escapes, as `render` writes them. Raises `Css`
+     on malformed input, and on nested blocks and at-rule statements, which the
+     model cannot represent. *)
   val parse : string -> stylesheet
 
   (* Typed value helpers (a small, greppable subset). *)

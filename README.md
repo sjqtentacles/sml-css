@@ -41,6 +41,7 @@ structure Css : sig
   exception Css of string
 
   val renderSelector : selector -> string
+  val escapeIdent    : string -> string          (* a name as a CSS identifier *)
   val render         : stylesheet -> string      (* deterministic, order-preserving *)
   val inline         : decl list -> string       (* for a style="" attribute *)
   val parse          : string -> stylesheet      (* inverse of render *)
@@ -64,6 +65,10 @@ end
   selectors in canonical form: descendant chains nested to the right, and at most
   one `Group`, outermost, with two or more members. A `Group` under a
   `Descendant` is rendered distributed (`(a, b) c` becomes `a c, b c`).
+- **Names.** Names are written verbatim, so `Tag "a:hover"` and
+  `Class "btn:hover"` work. `escapeIdent` escapes a plain name as CSSOM says:
+  `Class (escapeIdent "sm:flex")` renders as `.sm\:flex` and
+  `Id (escapeIdent "1a")` as `#\31 a`. `parse` keeps the escapes in the name.
 - **Errors.** `Css` is raised by `parse` on malformed input, nested blocks and
   at-rule statements; by `render` on an empty `Group` or an empty name; and by
   the real formatters on NaN and infinities. Comments are dropped by `parse`.
@@ -157,15 +162,15 @@ examples/
   demo.sml       component stylesheet -> assets/style.css
 test/
   harness.sml    shared assertion harness
-  test.sml       golden render, round-trip, selector, helper vectors (64 checks)
+  test.sml       golden render, round-trip, selector, helper vectors (105 checks)
   entry.sml / main.sml
 tools/polybuild  Poly/ML build wrapper
 ```
 
 ## Tests
 
-64 deterministic checks: `px`/`pct`/`rgb`/`fmtReal` formatting; selector
-rendering (tag/class/id, descendant chains, groups); `inline`; the golden
+105 deterministic checks: `px`/`pct`/`rgb`/`fmtReal` formatting; selector
+rendering (tag/class/id, descendant chains, groups, escaped names); `inline`; the golden
 stylesheet render; the round-trip law `parse (render s) = s`; parser tolerance of
 irregular whitespace and trailing semicolons; strings, parentheses and comments
 in the parser; and the `Css` exception on malformed input. Run `make all-tests` to verify identical output under both

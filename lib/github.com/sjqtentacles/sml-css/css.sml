@@ -70,6 +70,45 @@ struct
                  else if String.sub (s, i) = c then SOME i else go (i + 1)
     in go 0 end
 
+  (* ---- identifiers ---- *)
+
+  fun isIdentChar c =
+    c >= #"\128" orelse Char.isAlphaNum c orelse c = #"-" orelse c = #"_"
+
+  (* CSSOM "serialize an identifier". The space ends a hex escape. *)
+  fun escapeIdent s =
+    let
+      fun hex c = "\\" ^ String.map Char.toLower (Int.fmt StringCvt.HEX (Char.ord c)) ^ " "
+      fun esc (i, c) =
+        if c = #"\000" then "\239\191\189"                 (* U+FFFD *)
+        else if c < #" " orelse c = #"\127" then hex c
+        else if Char.isDigit c
+                andalso (i = 0 orelse (i = 1 andalso String.sub (s, 0) = #"-"))
+        then hex c
+        else if s = "-" then "\\-"
+        else if isIdentChar c then String.str c
+        else "\\" ^ String.str c
+    in
+      String.concat (List.tabulate (String.size s, fn i => esc (i, String.sub (s, i))))
+    end
+
+  (* The index after the escape whose backslash is at i: up to six hex digits
+     and one whitespace character that ends them, or any one character. *)
+  fun skipEscape (s, i) =
+    let
+      val n = String.size s
+      fun at (j, c) = j < n andalso String.sub (s, j) = c
+      fun digits j =
+        if j < n andalso j < i + 7 andalso Char.isHexDigit (String.sub (s, j))
+        then digits (j + 1) else j
+      val j = digits (i + 1)
+    in
+      if j = i + 1 then Int.min (n, i + 2)
+      else if at (j, #"\r") andalso at (j + 1, #"\n") then j + 2
+      else if j < n andalso Char.contains " \t\n\r\f" (String.sub (s, j)) then j + 1
+      else j
+    end
+
   (* ---- rendering ---- *)
   (* The comma-separated alternatives of a selector, each a chain of atoms. CSS
      has no grouping inside a chain, so a Group under a Descendant is
@@ -140,7 +179,7 @@ struct
         else group (raw, skipItem (s, j))
     in
       case String.sub (s, i) of
-          #"\\" => Int.min (n, i + 2)
+          #"\\" => skipEscape (s, i)
         | #"(" => group (opensRawUrl (s, i), i + 1)
         | c => if c = #"\"" orelse c = #"'" then string (c, i + 1) else i + 1
     end
@@ -189,10 +228,9 @@ struct
 
   val unsupported = "at-rules and nested blocks are not supported"
 
-  (* An atom is a tag/class/id token. *)
-  fun parseAtom raw =
+  (* An atom is a tag/class/id token; its text is kept as it stands. *)
+  fun parseAtom a =
     let
-      val a = trim raw
       fun name () =
         if String.size a > 1 then String.extract (a, 1, NONE)
         else raise Css "empty name in selector"
@@ -219,7 +257,8 @@ struct
           in fold atoms end
 
   fun parseSelectorText raw =
-    case List.map trim (splitTop (fn c => c = #",") raw) of
+    (* not trimmed: the space at the end of "\\31 " belongs to the name *)
+    case splitTop (fn c => c = #",") raw of
         [] => raise Css "empty selector"
       | [single] => parseChain single
       | parts => Group (List.map parseChain parts)
